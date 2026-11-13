@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { AnswerMarkdown } from "./markdown";
+import { AnswerMarkdown, stripMarkers } from "./markdown";
 import { PhaseIndicator } from "./phase-indicator";
 import { CitationChips } from "./citation-chips";
 import { ClearChatDialog } from "./clear-chat-dialog";
@@ -497,7 +497,7 @@ function CopyAnswer({ text }: { text: string }) {
         aria-label={copied ? "Answer copied" : "Copy this answer"}
         onClick={() => {
           navigator.clipboard
-            .writeText(text)
+            .writeText(stripMarkers(text))
             .then(() => setCopied(true))
             .catch(() => toast.error("Could not copy the answer"));
         }}

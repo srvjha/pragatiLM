@@ -114,6 +114,15 @@ export function AnswerMarkdown({
 const MARKER = /\[(\d+)\]/g;
 
 /**
+ * The answer as plain prose, for the clipboard. Markers are pointers into this
+ * screen's source viewer and mean nothing pasted anywhere else, so they go,
+ * along with the space the model writes before each one.
+ */
+export function stripMarkers(text: string): string {
+  return text.replace(/[ \t]*\[\d+\]/g, "");
+}
+
+/**
  * How many markers a single claim shows before the rest fold away.
  *
  * A closing sentence citing everything the answer used arrived as eight boxed
@@ -156,7 +165,9 @@ function MarkerRun({
     // joiner keeps it attached to the word it follows too, so a run cannot
     // wrap onto the next line on its own and open a sentence with a row of
     // numbers whose claim is above them.
-    <span className="whitespace-nowrap">
+    // Not selectable, so selecting a passage and copying it takes the words
+    // without the citation numbers riding along.
+    <span className="whitespace-nowrap select-none">
       {"⁠"}
       {shown.map((citation) => (
         <button
