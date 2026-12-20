@@ -146,6 +146,13 @@ const schema = z.object({
   // sources fail with an explanation and VTT upload still works.
   YTDLP_PATH: optionalString,
 
+  // Makes yt-dlp reach YouTube over IPv6 only. YouTube's bot check is keyed on
+  // the address, and a VPS's IPv4 address is often flagged while its IPv6 one
+  // is not. Production sets this together with the IPv6 network in
+  // docker-compose.prod.yml; without that network the flag makes every
+  // request fail, so it stays off by default.
+  YTDLP_FORCE_IPV6: booleanish.default(false),
+
   QDRANT_URL: z.url(),
   QDRANT_API_KEY: optionalString,
   QDRANT_COLLECTION: requiredString.default("chunks"),

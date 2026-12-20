@@ -32,6 +32,19 @@ function binary(): string {
   return env.YTDLP_PATH ?? "yt-dlp";
 }
 
+/**
+ * Flags every yt-dlp call shares.
+ *
+ * `-6` when configured: in December 2026 YouTube started answering this
+ * server's IPv4 address with "Sign in to confirm you're not a bot", while the
+ * same machine over IPv6 got through. A container whose only IPv6 address is
+ * private (ULA) still prefers IPv4 by default, so having an IPv6 network is not
+ * enough on its own; yt-dlp has to be told.
+ */
+function commonArgs(): string[] {
+  return [...(env.YTDLP_FORCE_IPV6 ? ["-6"] : []), "--js-runtimes", "node"];
+}
+
 /** Cached: the answer cannot change while the process is running. */
 export async function hasYtDlp(): Promise<boolean> {
   if (available !== null) return available;
@@ -87,7 +100,7 @@ type YtDlpJson = {
 export async function fetchYoutubeInfo(url: string): Promise<YtVideoInfo> {
   const { stdout } = await run(
     binary(),
-    ["--js-runtimes", "node", "-J", "--skip-download", "--no-playlist", "--no-warnings", url],
+    [...commonArgs(), "-J", "--skip-download", "--no-playlist", "--no-warnings", url],
     // The JSON lists every format and every auto translated caption language,
     // which runs to a few megabytes: well past execFile's 1 MB default.
     { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
@@ -174,8 +187,7 @@ export async function fetchCaptionsInLanguage(url: string, language: string): Pr
         // captions. Node is the runtime rather than yt-dlp's default of deno
         // because this process is Node: it is guaranteed present, with nothing
         // added to the image.
-        "--js-runtimes",
-        "node",
+        ...commonArgs(),
         // The SRT conversion below is an ffmpeg postprocessor, and ffmpeg
         // arrives here through an npm package rather than apt, so it sits in
         // node_modules and not on PATH. yt-dlp downloads the VTT, then fails

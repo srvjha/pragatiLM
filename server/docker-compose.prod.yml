@@ -15,6 +15,14 @@ networks:
     name: pragati-backend
   caddy-edge:
     external: true
+  # Outbound IPv6, for yt-dlp only (see YTDLP_FORCE_IPV6). YouTube flagged this
+  # VPS's IPv4 address with its bot check but not its IPv6 one, and the backend
+  # network is IPv4 only, so every request from a container arrived on the
+  # flagged address. Its own network rather than IPv6 on pragati-backend, which
+  # would mean recreating the network the databases sit on.
+  youtube-egress:
+    name: pragati-youtube-egress
+    enable_ipv6: true
 
 # Production. The difference from docker-compose.yml is not the images, it is
 # what is reachable: development publishes Postgres, Redis and Qdrant to the
@@ -112,10 +120,14 @@ services:
         # An explicit alias, so Caddy never has to address this by its
         # service name, which any other stack on the edge could also claim.
         aliases: [pragati-api]
+      # The caption language switch in the viewer runs yt-dlp from the API.
+      youtube-egress:
     build: .
     restart: unless-stopped
     command: ["node", "dist/index.js"]
     env_file: .env
+    environment:
+      YTDLP_FORCE_IPV6: "true"
     # No `ports:` on purpose. Caddy reaches it as http://api:4000 over the
     # private network; the internet cannot reach it at all.
     expose:
@@ -131,11 +143,13 @@ services:
         condition: service_healthy
 
   worker:
-    networks: [pragati-backend]
+    networks: [pragati-backend, youtube-egress]
     build: .
     restart: unless-stopped
     command: ["node", "dist/worker.js"]
     env_file: .env
+    environment:
+      YTDLP_FORCE_IPV6: "true"
     # Ingestion and podcasts are long jobs; stopping mid-episode should let the
     # current step finish rather than being killed ten seconds in.
     stop_grace_period: 60s
