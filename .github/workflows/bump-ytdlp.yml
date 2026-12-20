@@ -1,0 +1,70 @@
+name: Bump yt-dlp
+
+# YouTube changes how it detects automated clients every few weeks, and yt-dlp
+# ships a fix within days. The version is pinned in server/Dockerfile so builds
+# are reproducible, which means nobody notices it falling behind until YouTube
+# sources start failing — which is exactly what happened in December 2026.
+#
+# This checks for a new release weekly and opens a pull request bumping the pin.
+# Dependabot cannot do this: the version is a Dockerfile ARG naming a GitHub
+# release, not an image or a package.
+#
+# Two repository settings matter:
+# - Settings > Actions > General > "Allow GitHub Actions to create and approve
+#   pull requests" must be on, or the PR step fails.
+# - A PR opened with GITHUB_TOKEN does not trigger other workflows, so CI will
+#   not run on it by itself. Close and reopen it, or push to it, to get checks.
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays, 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare pinned and latest
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(sed -n 's/^ARG YTDLP_VERSION=//p' server/Dockerfile)
+          latest=$(gh release view --repo yt-dlp/yt-dlp --json tagName --jq .tagName)
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "pinned $current, latest $latest"
+
+      - name: Open pull request
+        if: steps.versions.outputs.current != steps.versions.outputs.latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.versions.outputs.current }}
+          LATEST: ${{ steps.versions.outputs.latest }}
+        run: |
+          branch="chore/yt-dlp-$LATEST"
+
+          # Already proposed: leave the open PR alone rather than stacking another.
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "branch $branch already exists"
+            exit 0
+          fi
+
+          sed -i "s/^ARG YTDLP_VERSION=.*/ARG YTDLP_VERSION=$LATEST/" server/Dockerfile
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "Bump yt-dlp from $CURRENT to $LATEST"
+          git push origin "$branch"
+
+          gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "Bump yt-dlp from $CURRENT to $LATEST" \
+            --body "yt-dlp [$LATEST](https://github.com/yt-dlp/yt-dlp/releases/tag/$LATEST) is out. YouTube captions depend on a current yt-dlp, so merging this keeps YouTube sources working. Opened automatically by \`.github/workflows/bump-ytdlp.yml\`."
