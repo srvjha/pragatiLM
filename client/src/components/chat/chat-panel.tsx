@@ -39,6 +39,11 @@ export function ChatPanel({ notebookId }: { notebookId: string }) {
 
   const ready = (sources ?? []).filter(isQueryable);
   const canAsk = ready.length > 0;
+  // Sources still moving through the pipeline. When none are, and none are
+  // ready either, every source failed and there is nothing left to wait for.
+  const pending = (sources ?? []).filter(
+    (source) => source.status !== "READY" && source.status !== "FAILED",
+  ).length;
 
   const { data: chats } = useQuery({
     queryKey: queryKeys.chats.list(notebookId),
@@ -244,6 +249,7 @@ export function ChatPanel({ notebookId }: { notebookId: string }) {
               <EmptyState
                 canAsk={canAsk}
                 sourceCount={sources?.length ?? 0}
+                pendingCount={pending}
                 titles={ready.map((source) => source.title)}
                 onPick={(question) => {
                   setDraft(question);
@@ -329,7 +335,9 @@ export function ChatPanel({ notebookId }: { notebookId: string }) {
               placeholder={
                 canAsk
                   ? "Ask anything about your sources..."
-                  : "Add a source and wait for it to finish indexing"
+                  : pending === 0 && (sources?.length ?? 0) > 0
+                    ? "No source indexed. Fix or replace the failed one to ask"
+                    : "Add a source and wait for it to finish indexing"
               }
               className="max-h-40 min-h-11 resize-none pr-12"
             />
@@ -516,12 +524,15 @@ function CopyAnswer({ text }: { text: string }) {
 function EmptyState({
   canAsk,
   sourceCount,
+  pendingCount,
   titles,
   onPick,
 }: {
   canAsk: boolean;
   /** Every source in the notebook, not just the ready ones. */
   sourceCount: number;
+  /** Sources neither ready nor failed, i.e. still being worked on. */
+  pendingCount: number;
   titles: string[];
   onPick: (question: string) => void;
 }) {
@@ -539,6 +550,28 @@ function EmptyState({
         <p className="text-muted-foreground mt-1.5 max-w-sm font-serif text-sm leading-relaxed">
           A PDF, a YouTube link, a web page, a transcript or pasted text.
           Questions are answered from what you add here and nothing else.
+        </p>
+      </div>
+    );
+  }
+
+  // Every source failed. A spinner here would claim work is still happening
+  // when the worker has already given up, so say what actually happened.
+  if (!canAsk && pendingCount === 0) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
+        <AlertTriangle
+          className="text-destructive mb-4 size-6"
+          strokeWidth={1.5}
+        />
+        <h2 className="text-lg font-semibold">
+          {sourceCount === 1
+            ? "Your source could not be indexed"
+            : "None of your sources could be indexed"}
+        </h2>
+        <p className="text-muted-foreground mt-1.5 max-w-sm font-serif text-sm leading-relaxed">
+          The reason is shown next to it in the sources panel. Try indexing it
+          again, or add another source.
         </p>
       </div>
     );
