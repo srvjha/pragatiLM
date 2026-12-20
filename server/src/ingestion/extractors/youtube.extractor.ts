@@ -1,7 +1,7 @@
 import { Innertube } from "youtubei.js";
 import { sha256 } from "hash-wasm";
 import { parseYoutubeUrl } from "@/lib/youtube";
-import { fetchYoutubeCaptions, hasYtDlp } from "@/lib/ytdlp";
+import { fetchYoutubeCaptions, fetchYoutubeInfo, hasYtDlp } from "@/lib/ytdlp";
 import { fetchTranscriptViaLangchain } from "@/lib/youtube-langchain";
 import { childLogger } from "@/lib/logger";
 import {
@@ -63,11 +63,32 @@ export const liveYoutubeClient: YoutubeClient = {
   async fetchTranscript(videoId: string): Promise<VideoTranscript> {
     const youtube = await client();
 
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+
     let info;
     try {
       info = await youtube.getInfo(videoId);
-    } catch {
-      throw new ExtractionError("That video could not be loaded. It may be private or removed.");
+    } catch (error) {
+      log.warn({ err: error, videoId }, "youtubei.js could not load the video");
+      return fetchViaYtDlpOnly(videoId, url, undefined);
+    }
+
+    // A video YouTube refuses to play for youtubei.js comes back with no title
+    // and no caption tracks, which the checks below would read as "no
+    // captions". The usual cause is YouTube's bot check ("Sign in to confirm
+    // you're not a bot"), which catches youtubei.js well before it catches a
+    // current yt-dlp. So hand over to yt-dlp rather than giving up: the video
+    // is very likely fine, and the captions are still reachable.
+    const playability = info.playability_status;
+    if (playability && playability.status !== "OK") {
+      log.warn(
+        { videoId, status: playability.status, reason: playability.reason },
+        "youtubei.js was refused, trying yt-dlp",
+      );
+      return fetchViaYtDlpOnly(videoId, url, {
+        status: String(playability.status),
+        reason: String(playability.reason ?? ""),
+      });
     }
 
     // Whether the video HAS captions and whether YouTube will SERVE them are
@@ -92,7 +113,6 @@ export const liveYoutubeClient: YoutubeClient = {
       );
     }
 
-    const url = `https://www.youtube.com/watch?v=${videoId}`;
     const available: CaptionTrack[] = tracks
       .map((track) => ({
         code: String(track.language_code ?? ""),
@@ -202,6 +222,87 @@ export const liveYoutubeClient: YoutubeClient = {
     }
   },
 };
+
+type Refusal = { status: string; reason: string };
+
+/**
+ * The route for a video youtubei.js could not read: yt-dlp for the metadata
+ * and the captions both.
+ *
+ * When yt-dlp cannot read it either, the failure is reported as what it is,
+ * from what YouTube said to youtubei.js. Only when yt-dlp reads the video and
+ * finds no track is it called a video without captions.
+ */
+async function fetchViaYtDlpOnly(
+  videoId: string,
+  url: string,
+  refusal: Refusal | undefined,
+): Promise<VideoTranscript> {
+  const fallbackTitle = `YouTube video ${videoId}`;
+
+  if (!(await hasYtDlp())) {
+    throw refusalError(refusal, fallbackTitle);
+  }
+
+  let meta;
+  try {
+    meta = await fetchYoutubeInfo(url);
+  } catch (error) {
+    log.warn({ err: error, videoId }, "yt-dlp could not read the video either");
+    throw refusalError(refusal, fallbackTitle);
+  }
+
+  const title = meta.title ?? fallbackTitle;
+
+  if (meta.tracks.length === 0) {
+    throw new ExtractionError(
+      "This video has no captions. Upload a VTT or SRT transcript for it instead.",
+      { title },
+    );
+  }
+
+  const timed = await fetchYoutubeCaptions(
+    url,
+    meta.tracks.map((track) => track.code),
+  );
+
+  if (!timed) {
+    throw new ExtractionError(
+      "YouTube would not release the captions for this video right now. The video itself is fine: wait a few minutes and try again, or add its transcript as a VTT or SRT source.",
+      { title },
+    );
+  }
+
+  return {
+    title,
+    ...(meta.author ? { author: meta.author } : {}),
+    ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
+    cues: timed.cues,
+    language: timed.language,
+    tracks: meta.tracks,
+  };
+}
+
+function refusalError(refusal: Refusal | undefined, title: string): ExtractionError {
+  if (!refusal) {
+    return new ExtractionError("That video could not be loaded. It may be private or removed.", {
+      title,
+    });
+  }
+
+  if (refusal.status === "LOGIN_REQUIRED" && /bot/i.test(refusal.reason)) {
+    return new ExtractionError(
+      "YouTube is temporarily blocking our server from reading this video (it asked us to prove we are not a bot). " +
+        "The video itself is fine. Try again later, or add its transcript as a VTT or SRT source.",
+      { title },
+    );
+  }
+
+  return new ExtractionError(
+    `YouTube would not open this video${refusal.reason ? `: ${refusal.reason}` : ""}. It may be private, age restricted or unavailable in this region.`,
+    { title },
+  );
+}
 
 export function createYoutubeExtractor(api: YoutubeClient = liveYoutubeClient): Extractor {
   return {

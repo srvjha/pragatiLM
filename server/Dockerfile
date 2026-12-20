@@ -30,12 +30,14 @@ FROM node:22-slim AS runtime
 #
 # The _linux build is self contained: no Python on the image, one binary.
 # Pinned rather than "latest" so a rebuild is the same image; bump it when
-# YouTube changes something and yt-dlp catches up.
+# YouTube changes something and yt-dlp catches up. A weekly workflow
+# (.github/workflows/bump-ytdlp.yml) opens that pull request on its own,
+# because an old yt-dlp is exactly what took YouTube sources down in Dec 2026.
 #
 # The asset is architecture specific and the two names are not predictable from
 # one another, so the mapping is explicit. TARGETARCH is set by buildkit, which
 # is what lets an arm64 laptop build the amd64 image a VPS will run.
-ARG YTDLP_VERSION=2026.07.04
+ARG YTDLP_VERSION=2026.12.12
 ARG TARGETARCH
 RUN set -eux; \
   case "${TARGETARCH}" in \
