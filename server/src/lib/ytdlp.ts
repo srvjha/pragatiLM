@@ -53,6 +53,81 @@ export async function hasYtDlp(): Promise<boolean> {
 
 export type YtCue = { text: string; startSec: number; endSec: number };
 
+export type YtVideoInfo = {
+  title?: string;
+  author?: string;
+  durationSec?: number;
+  /** Tracks a person could actually pick: hand written ones and the original auto track. */
+  tracks: { code: string; label: string }[];
+};
+
+/** The slice of `yt-dlp -J` this file reads. */
+type YtDlpJson = {
+  title?: string;
+  uploader?: string;
+  channel?: string;
+  duration?: number;
+  language?: string;
+  subtitles?: Record<string, { name?: string }[]>;
+  automatic_captions?: Record<string, { name?: string }[]>;
+};
+
+/**
+ * Title, author, duration and caption tracks, from yt-dlp alone.
+ *
+ * This is what lets a video index when youtubei.js is turned away. YouTube's
+ * bot check ("Sign in to confirm you're not a bot") lands on youtubei.js well
+ * before it lands on a current yt-dlp, and with youtubei.js as the only source
+ * of metadata, a video it could not read never reached yt-dlp at all and was
+ * reported as having no captions.
+ *
+ * Throws when yt-dlp cannot read the video either, so the caller can tell
+ * "blocked everywhere" apart from "readable, but without captions".
+ */
+export async function fetchYoutubeInfo(url: string): Promise<YtVideoInfo> {
+  const { stdout } = await run(
+    binary(),
+    ["--js-runtimes", "node", "-J", "--skip-download", "--no-playlist", "--no-warnings", url],
+    // The JSON lists every format and every auto translated caption language,
+    // which runs to a few megabytes: well past execFile's 1 MB default.
+    { timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
+  );
+
+  return parseYoutubeInfo(JSON.parse(stdout) as YtDlpJson);
+}
+
+/** Exported for tests. */
+export function parseYoutubeInfo(json: YtDlpJson): YtVideoInfo {
+  const tracks: { code: string; label: string }[] = [];
+  const seen = new Set<string>();
+  const add = (code: string, name?: string) => {
+    if (!code || seen.has(code)) return;
+    seen.add(code);
+    tracks.push({ code, label: (name ?? code).trim() || code });
+  };
+
+  for (const [code, formats] of Object.entries(json.subtitles ?? {})) {
+    if (code === "live_chat") continue;
+    add(code, formats[0]?.name);
+  }
+
+  // Automatic captions list ~150 languages, almost all of them machine
+  // translations, and asking for one of those is what YouTube answers with 429.
+  // Only the original, which yt-dlp marks "-orig", is a real track.
+  for (const [code, formats] of Object.entries(json.automatic_captions ?? {})) {
+    if (!code.endsWith("-orig")) continue;
+    add(code.slice(0, -"-orig".length), formats[0]?.name?.replace(/\s*\(Original\)\s*$/i, ""));
+  }
+
+  const author = json.uploader ?? json.channel;
+  return {
+    ...(json.title ? { title: json.title } : {}),
+    ...(author ? { author } : {}),
+    ...(typeof json.duration === "number" ? { durationSec: Math.round(json.duration) } : {}),
+    tracks,
+  };
+}
+
 /**
  * Downloads the caption track and returns its cues.
  *
